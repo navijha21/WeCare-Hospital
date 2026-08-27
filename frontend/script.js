@@ -1,7 +1,5 @@
-// API Base URL Resolution
+// API Base URL Resolution (Safe for browser)
 const API_BASE =
-  (typeof process !== "undefined" && process.env && (process.env.API_BASE_URL || process.env.REACT_APP_API_BASE_URL)) ||
-  (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
   (typeof window !== "undefined" && window.CONFIG && window.CONFIG.API_BASE) ||
   "https://wecare-hospital-1.onrender.com";
 
