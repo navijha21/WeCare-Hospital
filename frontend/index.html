@@ -1886,6 +1886,9 @@
     </footer>
 
     <script>
+      // Backend API Base URL (Deployed on Render)
+      const API_BASE = "https://wecare-hospital-1.onrender.com";
+
       // Fallback Data (Dynamic Data is fetched from MongoDB on load)
       let servicesData = [
         { id: "opd", name: "OPD Specialist Consultation", desc: "Outpatient consultations with experienced senior doctors and surgeons across all departments.", price: "₹800 Fee", icon: "🩺" },
@@ -1969,9 +1972,9 @@
       async function loadHospitalData() {
         try {
           const [deptRes, docRes, srvRes] = await Promise.all([
-            fetch("http://localhost:5000/api/departments").catch(() => null),
-            fetch("http://localhost:5000/api/doctors").catch(() => null),
-            fetch("http://localhost:5000/api/services").catch(() => null),
+            fetch(`${API_BASE}/api/departments`).catch(() => null),
+            fetch(`${API_BASE}/api/doctors`).catch(() => null),
+            fetch(`${API_BASE}/api/services`).catch(() => null),
           ]);
 
           if (deptRes && deptRes.ok) {
@@ -2325,7 +2328,7 @@
         if (listContainer) listContainer.innerHTML = "";
 
         try {
-          const response = await fetch("http://localhost:5000/api/appointments/my-appointments", {
+          const response = await fetch(`${API_BASE}/api/appointments/my-appointments`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -2499,7 +2502,7 @@
 
         try {
           const response = await fetch(
-            `http://localhost:5000/api/appointments/${appointmentId}/cancel`,
+            `${API_BASE}/api/appointments/${appointmentId}/cancel`,
             {
               method: "PATCH",
               headers: {
@@ -2547,10 +2550,205 @@
 
         try {
           const [profileRes, apptsRes] = await Promise.all([
-            fetch("http://localhost:5000/api/doctors/me", {
+            fetch(`${API_BASE}/api/doctors/me`, {
               headers: { Authorization: `Bearer ${token}` },
             }),
-            fetch("http://localhost:5000/api/doctors/my-appointments", {
+            fetch(`${API_BASE}/api/doctors/my-appointments`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+          ]);
+
+          if (profileRes.ok) {
+            const data = await profileRes.json();
+            currentDoctorProfile = data.doctor;
+
+            document.getElementById("docHeaderName").textContent = data.doctor.name;
+            document.getElementById("docHeaderDept").textContent = data.doctor.deptName;
+            document.getElementById("docHeaderTitle").textContent = `${data.doctor.title} • ${data.doctor.qual} (${data.doctor.exp})`;
+
+            const stats = data.stats || {};
+            document.getElementById("docStatTotal").textContent = stats.total || 0;
+            document.getElementById("docStatPending").textContent = stats.pending || 0;
+            document.getElementById("docStatToday").textContent = stats.todayCount || 0;
+            document.getElementById("docStatCompleted").textContent = stats.completed || 0;
+
+            const availBtn = document.getElementById("docAvailabilityBtn");
+            const availText = document.getElementById("docAvailabilityText");
+            const availIcon = document.getElementById("docAvailabilityIcon");
+            if (data.doctor.isAvailable) {
+              availBtn.className = "availability-toggle-btn available";
+              availText.textContent = "Available for Consultations";
+              availIcon.textContent = "🟢";
+            } else {
+              availBtn.className = "availability-toggle-btn away";
+              availText.textContent = "Offline / On Leave";
+              availIcon.textContent = "🔴";
+            }
+          }
+
+          if (apptsRes.ok) {
+            doctorAppointments = await apptsRes.json();
+            renderDoctorAppointments(currentDoctorFilter);
+          } else {
+            const err = await apptsRes.json();
+            throw new Error(err.message || "Failed to load doctor appointments");
+          }
+        } catch (error) {
+          if (list) {
+            list.innerHTML = `
+              <div style="grid-column: 1 / -1; text-align: center; color: #dc2626; padding: 2rem;">
+                <p>⚠️ Error loading Doctor Portal: ${error.message}</p>
+                <button class="btn btn-secondary" style="margin-top: 1rem;" onclick="fetchDoctorDashboard()">Retry</button>
+              </div>
+            `;
+          }
+        } finally {
+          if (loading) loading.style.display = "none";
+        }
+      }
+
+      function filterDoctorAppointments(status, btnEl) {
+        currentDoctorFilter = status;
+        document
+          .querySelectorAll("#doctor-portal .filter-btn")
+          .forEach((btn) => btn.classList.remove("active"));
+        if (btnEl) btnEl.classList.add("active");
+        renderDoctorAppointments(status);
+      }
+
+      function renderDoctorAppointments(statusFilter = "all") {
+        const list = document.getElementById("doctor-appointments-list");
+        const empty = document.getElementById("doctor-portal-empty");
+        const emptyText = document.getElementById("doctor-portal-empty-text");
+
+        if (!list) return;
+
+        let filtered = doctorAppointments;
+        if (statusFilter !== "all") {
+          filtered = doctorAppointments.filter((a) => a.status === statusFilter);
+        }
+
+        if (!filtered || filtered.length === 0) {
+          list.innerHTML = "";
+          if (empty) empty.style.display = "block";
+          if (emptyText) emptyText.textContent = `No ${statusFilter === "all" ? "" : statusFilter} patient appointments in queue.`;
+          return;
+        }
+
+        if (empty) empty.style.display = "none";
+
+        list.innerHTML = filtered
+          .map((apt) => {
+            const status = apt.status || "pending";
+            const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+            const serviceName = getServiceName(apt.serviceId);
+            const dateStr = formatBookingDate(apt.preferredDate);
+            const slotStr = formatTimeSlot(apt.timeSlot);
+
+            return `
+              <div class="appointment-card" style="border-top: 4px solid ${status === "confirmed" ? "#16a34a" : status === "completed" ? "#4338ca" : status === "pending" ? "#f59e0b" : "#ef4444"};">
+                <div>
+                  <div class="appointment-header">
+                    <div>
+                      <span style="font-size: 0.78rem; text-transform: uppercase; color: var(--accent); font-weight: 700;">
+                        Patient ID: ${apt._id.slice(-6).toUpperCase()}
+                      </span>
+                      <h3 style="margin-top: 0.2rem; color: var(--secondary); font-size: 1.2rem;">
+                        ${apt.patientName}
+                      </h3>
+                      <p style="font-size: 0.85rem; color: var(--text-dark); font-weight: 600;">
+                        ${apt.gender ? apt.gender.toUpperCase() : "N/A"} • ${apt.age} Yrs
+                      </p>
+                    </div>
+                    </div>` : ""}
+                  </div>` : ""}
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.75rem; border-top: 1px solid #f1f5f9; padding-top: 0.75rem;">
+                  <span style="font-size: 0.75rem; color: var(--text-muted);">
+                    Booked: ${bookedOn}
+                  </span>
+                  ${canCancel ? `
+                    <button class="btn-danger-outline" onclick="cancelAppointment('${apt._id}')">
+                      Cancel Appointment
+                    </button>
+                  ` : `
+                    <span style="font-size: 0.8rem; color: ${status === "completed" ? "#16a34a" : "#dc2626"}; font-weight: 600;">
+                      ${status === "completed" ? "Completed" : "Cancelled"}
+                    </span>
+                  `}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      async function cancelAppointment(appointmentId) {
+        if (!confirm("Are you sure you want to cancel this appointment?")) {
+          return;
+        }
+
+        const token = localStorage.getItem("wecareToken");
+        if (!token) {
+          alert("Please sign in to manage appointments.");
+          return;
+        }
+
+        try {
+          const response = await fetch(
+            `${API_BASE}/api/appointments/${appointmentId}/cancel`,
+            {
+              method: "PATCH",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+            },
+          );
+
+          const result = await response.json();
+
+          if (!response.ok) {
+            throw new Error(result.message || "Failed to cancel appointment");
+          }
+
+          alert("Appointment cancelled successfully.");
+          fetchMyAppointments();
+        } catch (error) {
+          alert("Could not cancel appointment: " + error.message);
+        }
+      }
+
+      // ============================================
+      // DOCTOR PORTAL LOGIC & APPOINTMENT MANAGEMENT
+      // ============================================
+      let doctorAppointments = [];
+      let currentDoctorFilter = "all";
+      let currentDoctorProfile = null;
+
+      async function fetchDoctorDashboard() {
+        const token = localStorage.getItem("wecareToken");
+        if (!token) {
+          alert("Please sign in with your Doctor credentials.");
+          navigateTo("home");
+          return;
+        }
+
+        const loading = document.getElementById("doctor-portal-loading");
+        const emptyState = document.getElementById("doctor-portal-empty");
+        const list = document.getElementById("doctor-appointments-list");
+
+        if (loading) loading.style.display = "block";
+        if (emptyState) emptyState.style.display = "none";
+        if (list) list.innerHTML = "";
+
+        try {
+          const [profileRes, apptsRes] = await Promise.all([
+            fetch(`${API_BASE}/api/doctors/me`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            fetch(`${API_BASE}/api/doctors/my-appointments`, {
               headers: { Authorization: `Bearer ${token}` },
             }),
           ]);
@@ -2745,7 +2943,7 @@
 
         try {
           const response = await fetch(
-            `http://localhost:5000/api/doctors/appointments/${appointmentId}/status`,
+            `${API_BASE}/api/doctors/appointments/${appointmentId}/status`,
             {
               method: "PATCH",
               headers: {
@@ -2787,7 +2985,7 @@
 
         try {
           const response = await fetch(
-            `http://localhost:5000/api/doctors/appointments/${aptId}/status`,
+            `${API_BASE}/api/doctors/appointments/${aptId}/status`,
             {
               method: "PATCH",
               headers: {
@@ -2817,7 +3015,7 @@
         if (!token) return;
 
         try {
-          const response = await fetch("http://localhost:5000/api/doctors/me/availability", {
+          const response = await fetch(`${API_BASE}/api/doctors/me/availability`, {
             method: "PATCH",
             headers: {
               Authorization: `Bearer ${token}`,
@@ -2919,7 +3117,7 @@
         }
 
         try {
-          const response = await fetch("http://localhost:5000/api/appointments", {
+          const response = await fetch(`${API_BASE}/api/appointments`, {
             method: "POST",
             headers,
             body: JSON.stringify(booking),
@@ -3029,7 +3227,7 @@
         submitBtn.textContent = "Please wait...";
 
         try {
-          const response = await fetch(`http://localhost:5000/api/auth/${authMode}`, {
+          const response = await fetch(`${API_BASE}/api/auth/${authMode}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
